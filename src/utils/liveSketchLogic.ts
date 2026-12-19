@@ -248,7 +248,10 @@ export function sanitizeLiveSketchLesson(
   const cleanSteps = resolveLessonLabelCollisions(rescuedSteps);
 
   return {
-    id: `sketch-${Date.now()}`,
+    id:
+      typeof data.id === 'string' && data.id.trim()
+        ? data.id.trim()
+        : `sketch-${Date.now()}`,
     question: fallbackQuestion.trim(),
     title:
       typeof data.title === 'string' && data.title.trim()

@@ -354,7 +354,8 @@ function RestartAppShell() {
       // Normalized local cache hit = instant playback & ZERO API/quota cost!
       const cachedLocal = findCachedLessonMatch(allLibraryLessons, clean, language);
       if (cachedLocal) {
-        setSketchLesson(cachedLocal);
+        const rescuedLocal = sanitizeLiveSketchLesson(cachedLocal, clean, language);
+        setSketchLesson(rescuedLocal);
         setActiveTab('video');
         setInlineFeedback(null);
         void consumeQuotaAndLog('live_sketch', clean, true);
@@ -380,10 +381,11 @@ function RestartAppShell() {
         if (!studyContext.trim()) {
           const sharedHit = await lookupSharedPublicLesson(clean, language);
           if (sharedHit) {
-            setSketchLesson(sharedHit);
-            setSavedLessons((prev) => saveLessonToLocalCache(prev, sharedHit));
+            const rescuedShared = sanitizeLiveSketchLesson(sharedHit, clean, language);
+            setSketchLesson(rescuedShared);
+            setSavedLessons((prev) => saveLessonToLocalCache(prev, rescuedShared));
             setCommunityLessons((prev) =>
-              prev.some((p) => p.id === sharedHit.id) ? prev : [sharedHit, ...prev]
+              prev.some((p) => p.id === rescuedShared.id) ? prev : [rescuedShared, ...prev]
             );
             setInlineFeedback(null);
             void consumeQuotaAndLog('live_sketch', clean, true);
