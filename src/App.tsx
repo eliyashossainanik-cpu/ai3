@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Flame,
   LayoutDashboard,
+  Loader2,
   LogIn,
   LogOut,
   Megaphone,
@@ -113,7 +114,7 @@ function RestartAppShell() {
 
   const [language, setLanguage] = useState<Language>('bn');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('video');
-  const [sketchLesson, setSketchLesson] = useState<LiveSketchLesson>(SAMPLE_LIVE_SKETCHES[0]);
+  const [sketchLesson, setSketchLesson] = useState<LiveSketchLesson | null>(null);
   const [savedLessons, setSavedLessons] = useState<LiveSketchLesson[]>(() => loadLocalLessonCache());
   const [isGeneratingSketch, setIsGeneratingSketch] = useState(false);
   const [modelId, setModelId] = useState<ModelId>('solar_system');
@@ -1131,17 +1132,87 @@ function RestartAppShell() {
               {/* PRIMARY: Warm Parchment 2D + 3D Classroom Studio */}
               {activeTab === 'video' && (
                 <section className="space-y-4">
-                  <LiveSketchWindow
-                    lesson={sketchLesson}
-                    language={language}
-                    isGenerating={isGeneratingSketch}
-                    sampleLessons={allLibraryLessons}
-                    onGenerateSample={(s) => {
-                      setSketchLesson(s);
-                      setInlineFeedback(null);
-                      void consumeQuotaAndLog('live_sketch', s.question, true);
-                    }}
-                  />
+                  {sketchLesson ? (
+                    <LiveSketchWindow
+                      lesson={sketchLesson}
+                      language={language}
+                      isGenerating={isGeneratingSketch}
+                      sampleLessons={allLibraryLessons}
+                      onGenerateSample={(s) => {
+                        setSketchLesson(s);
+                        setInlineFeedback(null);
+                        void consumeQuotaAndLog('live_sketch', s.question, true);
+                      }}
+                    />
+                  ) : isGeneratingSketch ? (
+                    <div className="flex min-h-[380px] flex-col items-center justify-center rounded-2xl border border-[#D8CEBB] bg-[#FBF8F1] px-6 py-16 text-center shadow-sm">
+                      <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#E5DEC9] bg-[#F3EDE0] text-[#A6382C]">
+                        <Loader2 className="h-7 w-7 animate-spin" />
+                      </div>
+                      <h2 className="font-serif text-xl font-bold text-[#231F1B] sm:text-2xl">
+                        {language === 'bn'
+                          ? 'তোমার প্রশ্নের লাইভ ২ডি ও ৩ডি লেসন তৈরি হচ্ছে...'
+                          : 'Creating your live 2D & 3D lesson...'}
+                      </h2>
+                      <p className="mt-2 max-w-md text-sm text-[#6E6354]">
+                        {language === 'bn'
+                          ? 'AI এখন ডায়াগ্রাম, ৩ডি সিন এবং সহজ বাংলা ব্যাখ্যা সাজাচ্ছে।'
+                          : 'AI is composing the diagram, 3D scene, and step-by-step explanation.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="relative overflow-hidden rounded-2xl border border-[#D8CEBB] bg-[#FBF8F1] shadow-sm">
+                      <div className="grid min-h-[380px] md:grid-cols-2">
+                        <div className="flex flex-col items-center justify-center border-b border-[#E5DEC9] bg-[linear-gradient(to_right,rgba(198,185,160,0.22)_1px,transparent_1px),linear-gradient(to_bottom,rgba(198,185,160,0.22)_1px,transparent_1px)] bg-[length:28px_28px] px-8 py-14 text-center md:border-b-0 md:border-r">
+                          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-[#D8CEBB] bg-[#FBF8F1] text-[#A6382C] shadow-xs">
+                            <PenTool className="h-5 w-5" />
+                          </div>
+                          <h2 className="font-serif text-xl font-bold text-[#231F1B] sm:text-2xl">
+                            {language === 'bn'
+                              ? 'যেকোনো প্রশ্ন লিখুন বা বলুন'
+                              : 'Ask or speak any question'}
+                          </h2>
+                          <p className="mt-2 max-w-sm text-sm leading-relaxed text-[#6E6354]">
+                            {language === 'bn'
+                              ? 'আগে থেকে কোনো উত্তর লোড থাকবে না—উপরের বক্সে আপনার প্রশ্ন দিলেই AI সাথে সাথে ২ডি বোর্ডে এঁকে ও ৩ডি-তে বোঝাবে।'
+                              : 'No pre-loaded answers—enter your question above and AI will sketch it live in 2D and 3D.'}
+                          </p>
+                          <div className="mt-6 flex flex-wrap items-center justify-center gap-4 text-xs font-medium text-[#7A6F5E]">
+                            <span className="inline-flex items-center gap-1.5">
+                              <PenTool className="h-3.5 w-3.5 text-[#A6382C]" />
+                              {language === 'bn' ? 'লাইভ ২ডি বোর্ড' : 'Live 2D Board'}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <Box className="h-3.5 w-3.5 text-[#A6382C]" />
+                              {language === 'bn' ? 'ইন্টারেক্টিভ ৩ডি' : 'Interactive 3D'}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <Volume2 className="h-3.5 w-3.5 text-[#A6382C]" />
+                              {language === 'bn' ? 'বাংলা ভয়েস' : 'Voice Narration'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col items-center justify-center bg-[#121620] px-8 py-14 text-center text-[#ECE5D5]">
+                          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-[#E8C07D]">
+                            <Box className="h-5 w-5" />
+                          </div>
+                          <p
+                            className={`text-[11px] font-semibold text-[#9AA6BA] ${
+                              language === 'en' ? 'font-mono uppercase tracking-[0.18em]' : 'tracking-normal'
+                            }`}
+                          >
+                            {language === 'bn' ? '৩ডি স্টুডিও প্রস্তুত' : '3D STUDIO READY'}
+                          </p>
+                          <p className="mt-2 max-w-xs text-sm text-[#B8C2D4]">
+                            {language === 'bn'
+                              ? 'প্রশ্ন করার পর এখানেই ইন্টারঅ্যাক্টিভ ৩ডি মডেল চালু হবে—ঘুরিয়ে ও জুম করে দেখতে পারবেন।'
+                              : 'Your interactive 3D scene will appear here once you ask a question.'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </section>
               )}
 
