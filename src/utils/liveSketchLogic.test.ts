@@ -107,3 +107,109 @@ test('resolveLessonLabelCollisions separates stacked labels and keeps them insid
     }
   }
 });
+
+test('sanitizeLiveSketchLesson rescues overlapping bus spaghetti and switches dark backdrop to daylight', () => {
+  const out = sanitizeLiveSketchLesson(
+    {
+      title: 'বাস কীভাবে চলে?',
+      subjectTag: 'যান্ত্রিক শক্তি ও চালনা',
+      steps: [
+        {
+          id: 's1',
+          stepTitle: 'বাসের কাঠামো',
+          captionBeats: ['বাসের বডি ও চাকা।'],
+          strokes: [
+            { id: 'r1', kind: 'rect', x: 220, y: 170, width: 120, height: 80, color: '#0284C7' },
+            { id: 'c1', kind: 'circle', cx: 245, cy: 250, r: 22, color: '#1E293B' },
+            { id: 'c2', kind: 'circle', cx: 315, cy: 250, r: 22, color: '#1E293B' },
+            { id: 'l1', kind: 'label', x: 280, y: 150, text: 'বাস', color: '#1D4ED8' },
+          ],
+        },
+        {
+          id: 's2',
+          stepTitle: 'ইঞ্জিন ও গিয়ার',
+          captionBeats: ['গিয়ার গতি বদলায়।'],
+          clearPrevious: false,
+          scene3d: {
+            id: 'sc2',
+            title: 'ড্রাইভট্রেন',
+            backdropColor: '#090D16',
+            cameraAngle: 'orbit',
+            objects: [
+              { id: 'o1', label: 'ইঞ্জিন', shape: 'box', color: '#B45309', position: [0, 0, 0], scale: [1, 1, 1], animation: 'spin' },
+              { id: 'o2', label: 'শাফ্ট', shape: 'cylinder', color: '#1E293B', position: [0.2, 0, 0], scale: [0.2, 1, 0.2], animation: 'spin' },
+              { id: 'o3', label: 'চাকা', shape: 'cylinder', color: '#0F172A', position: [0.4, 0, 0], scale: [0.5, 0.5, 0.5], animation: 'spin' },
+            ],
+            flows: [],
+          },
+          strokes: [
+            { id: 'r2', kind: 'rect', x: 225, y: 175, width: 110, height: 75, color: '#B45309' },
+            { id: 'r3', kind: 'rect', x: 245, y: 185, width: 115, height: 65, color: '#0284C7' },
+            { id: 'c3', kind: 'circle', cx: 260, cy: 215, r: 24, color: '#7C3AED' },
+            { id: 'l2', kind: 'label', x: 255, y: 200, text: 'ইঞ্জিন', color: '#B45309' },
+            { id: 'l3', kind: 'label', x: 310, y: 200, text: 'গিয়ার', color: '#0284C7' },
+          ],
+        },
+      ],
+    },
+    'বাস কীভাবে চলে?',
+    'bn'
+  );
+
+  const step2 = out.steps[1];
+  assert.equal(step2.clearPrevious, true, 'cluttered cumulative step must reset canvas');
+  assert.equal(step2.scene3d?.backdropColor, '#EEF2F6', 'bus must not render in dark outer space');
+  const rects = step2.strokes.filter((s) => s.kind === 'rect');
+  assert.ok(rects.length >= 3, 'clean schematic should create spaced flow boxes');
+  // Every pair of rescued boxes must have zero overlap
+  for (let i = 0; i < rects.length; i += 1) {
+    for (let j = i + 1; j < rects.length; j += 1) {
+      const a = rects[i];
+      const b = rects[j];
+      const overlaps = !(
+        (a.x ?? 0) + (a.width ?? 0) <= (b.x ?? 0) ||
+        (b.x ?? 0) + (b.width ?? 0) <= (a.x ?? 0) ||
+        (a.y ?? 0) + (a.height ?? 0) <= (b.y ?? 0) ||
+        (b.y ?? 0) + (b.height ?? 0) <= (a.y ?? 0)
+      );
+      assert.equal(overlaps, false, `rescued schematic boxes ${i} and ${j} must never overlap`);
+    }
+  }
+  const labels = step2.strokes.filter((s) => s.kind === 'label').map((s) => s.text);
+  assert.ok(labels.includes('ইঞ্জিন'), 'must preserve AI concept labels');
+  assert.ok(labels.includes('গিয়ার'), 'must preserve AI concept labels');
+});
+
+test('sanitizeLiveSketchLesson keeps dark backdrop for real space topics', () => {
+  const out = sanitizeLiveSketchLesson(
+    {
+      title: 'ব্ল্যাক হোল কীভাবে কাজ করে?',
+      subjectTag: 'মহাকাশ ও পদার্থবিজ্ঞান',
+      steps: [
+        {
+          id: 's1',
+          stepTitle: 'ইভেন্ট হরাইজন',
+          captionBeats: ['আলোও বের হতে পারে না।'],
+          scene3d: {
+            id: 'sc1',
+            title: 'কৃষ্ণগহ্বর',
+            backdropColor: '#090D16',
+            cameraAngle: 'hero',
+            objects: [{ id: 'bh', label: 'ব্ল্যাক হোল', shape: 'sphere', color: '#05070B', position: [0, 0, 0], scale: [1, 1, 1], animation: 'spin' }],
+            flows: [],
+          },
+          strokes: [
+            { id: 'bh', kind: 'circle', cx: 300, cy: 220, r: 42, color: '#05070B', fill: '#05070B' },
+            { id: 'ring', kind: 'circle', cx: 300, cy: 220, r: 95, color: '#F97316', dashed: true },
+          ],
+        },
+      ],
+    },
+    'ব্ল্যাক হোল কী?',
+    'bn'
+  );
+
+  assert.equal(out.steps[0].scene3d?.backdropColor, '#090D16');
+  assert.equal(out.steps[0].strokes[0].kind, 'circle');
+});
+

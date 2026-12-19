@@ -8,6 +8,7 @@ import {
 } from '../types/liveSketch';
 import type { Language } from '../types/studio';
 import { sanitizeVideoLesson } from './videoBlueprint';
+import { detectTopicDomain } from './smartVisualComposer';
 
 const VALID_KINDS = new Set<SketchPrimitiveKind>([
   'line',
@@ -237,7 +238,14 @@ export function sanitizeLiveSketchLesson(
     });
   }
 
-  const cleanSteps = resolveLessonLabelCollisions(steps);
+  const topicText = `${fallbackQuestion} ${typeof data.title === 'string' ? data.title : ''} ${typeof data.subjectTag === 'string' ? data.subjectTag : ''}`;
+  const isSpaceTopic =
+    detectTopicDomain(topicText) === 'space' ||
+    /মহাকাশ|ব্ল্যাক\s*হোল|কৃষ্ণগহ্বর|নক্ষত্র|গ্রহ|কক্ষপথ|স্যাটেলাইট|রকেট|গ্যালাক্সি|সৌরজগৎ|সূর্য|চাঁদ|black\s*hole|space|planet|star|galaxy|satellite|rocket|orbit|solar\s*system|astronomy/i.test(
+      topicText
+    );
+  const rescuedSteps = rescueMessyVisuals(steps, topicText, isSpaceTopic, language);
+  const cleanSteps = resolveLessonLabelCollisions(rescuedSteps);
 
   return {
     id: `sketch-${Date.now()}`,
@@ -599,6 +607,347 @@ export function resolveLessonLabelCollisions(steps: SketchStep[]): SketchStep[] 
     });
 
     return { ...step, strokes };
+  });
+}
+
+const FLOW_PALETTE = ['#1D4ED8', '#0284C7', '#15803D', '#B45309', '#7C3AED'] as const;
+const FLOW_TINTS = [
+  'rgba(29, 78, 216, 0.08)',
+  'rgba(2, 132, 199, 0.08)',
+  'rgba(21, 128, 61, 0.08)',
+  'rgba(180, 83, 9, 0.08)',
+  'rgba(124, 58, 237, 0.08)',
+] as const;
+
+function hexLuminance(hex: string): number {
+  const clean = hex.replace('#', '').trim();
+  if (clean.length !== 6) return 240;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if ([r, g, b].some(Number.isNaN)) return 240;
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+function shapeBoundingBox(p: SketchPrimitive): LabelBox | null {
+  if (p.dashed) return null; // Dashed rings/orbits intentionally enclose other shapes
+  if (p.kind === 'rect') {
+    const x = p.x ?? 0;
+    const y = p.y ?? 0;
+    const w = p.width ?? 0;
+    const h = p.height ?? 0;
+    if (w < 20 || h < 18) return null;
+    return { x1: x, y1: y, x2: x + w, y2: y + h };
+  }
+  if (p.kind === 'circle') {
+    const r = p.r ?? 0;
+    if (r < 12) return null;
+    return { x1: (p.cx ?? 0) - r, y1: (p.cy ?? 0) - r, x2: (p.cx ?? 0) + r, y2: (p.cy ?? 0) + r };
+  }
+  if (p.kind === 'ellipse') {
+    const rx = p.r ?? 0;
+    const ry = p.ry ?? rx;
+    if (rx < 12 || ry < 12) return null;
+    return { x1: (p.cx ?? 0) - rx, y1: (p.cy ?? 0) - ry, x2: (p.cx ?? 0) + rx, y2: (p.cy ?? 0) + ry };
+  }
+  return null;
+}
+
+function countSevereShapeCollisions(strokes: SketchPrimitive[]): number {
+  const boxes = strokes.map(shapeBoundingBox).filter((b): b is LabelBox => b !== null);
+  let severe = 0;
+  for (let i = 0; i < boxes.length; i += 1) {
+    const a = boxes[i];
+    const areaA = (a.x2 - a.x1) * (a.y2 - a.y1);
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      const b = boxes[j];
+      const areaB = (b.x2 - b.x1) * (b.y2 - b.y1);
+      const ix = Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1));
+      const iy = Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+      const inter = ix * iy;
+      if (inter <= 0) continue;
+
+      const smaller = Math.min(areaA, areaB);
+      const larger = Math.max(areaA, areaB);
+      // Skip concentric nesting (e.g., Earth inside Atmosphere, Nucleus inside Cell)
+      const ratio = larger / Math.max(1, smaller);
+      const fullyNested =
+        (a.x1 <= b.x1 + 6 && a.y1 <= b.y1 + 6 && a.x2 >= b.x2 - 6 && a.y2 >= b.y2 - 6) ||
+        (b.x1 <= a.x1 + 6 && b.y1 <= a.y1 + 6 && b.x2 >= a.x2 - 6 && b.y2 >= a.y2 - 6);
+      if (fullyNested && ratio >= 1.55) continue;
+
+      if (inter / Math.max(1, smaller) >= 0.28) {
+        severe += 1;
+      }
+    }
+  }
+  return severe;
+}
+
+function buildCleanFlowSchematic(
+  step: SketchStep,
+  allLabels: string[],
+  stepIdx: number
+): SketchPrimitive[] {
+  const uniqueLabels = Array.from(
+    new Set(
+      allLabels
+        .map((t) => t.replace(/\s+/g, ' ').trim().slice(0, 22))
+        .filter((t) => t.length >= 2)
+    )
+  ).slice(0, 4);
+
+  if (uniqueLabels.length === 0) {
+    uniqueLabels.push(step.stepTitle.slice(0, 24));
+  }
+
+  const out: SketchPrimitive[] = [
+    {
+      id: `rs-${stepIdx}-hdr`,
+      kind: 'label',
+      x: 300,
+      y: 52,
+      text: step.stepTitle.slice(0, 38),
+      color: '#1E293B',
+      fontSize: 17,
+      align: 'center',
+    },
+  ];
+
+  const count = uniqueLabels.length;
+  if (count <= 3) {
+    const gap = count === 3 ? 34 : 52;
+    const cardW = count === 1 ? 230 : count === 2 ? 190 : 148;
+    const cardH = 88;
+    const totalW = count * cardW + (count - 1) * gap;
+    const startX = (SKETCH_CANVAS_WIDTH - totalW) / 2;
+    const y = 172;
+
+    uniqueLabels.forEach((lbl, idx) => {
+      const x = startX + idx * (cardW + gap);
+      const color = FLOW_PALETTE[idx % FLOW_PALETTE.length];
+      out.push({
+        id: `rs-${stepIdx}-b${idx}`,
+        kind: 'rect',
+        x,
+        y,
+        width: cardW,
+        height: cardH,
+        rx: 12,
+        color,
+        fill: FLOW_TINTS[idx % FLOW_TINTS.length],
+        strokeWidth: 2.4,
+      });
+      out.push({
+        id: `rs-${stepIdx}-l${idx}`,
+        kind: 'label',
+        x: x + cardW / 2,
+        y: y + cardH / 2 + 2,
+        text: lbl,
+        color: '#1E293B',
+        fontSize: 14,
+        align: 'center',
+      });
+      if (idx < count - 1) {
+        out.push({
+          id: `rs-${stepIdx}-a${idx}`,
+          kind: 'arrow',
+          x1: x + cardW + 4,
+          y1: y + cardH / 2,
+          x2: x + cardW + gap - 4,
+          y2: y + cardH / 2,
+          color: '#475569',
+          strokeWidth: 2.5,
+          flow: true,
+        });
+      }
+    });
+  } else {
+    // Clean 2x2 connected flow layout (0 -> 1 -> 2 -> 3)
+    const cardW = 192;
+    const cardH = 74;
+    const gapX = 68;
+    const gapY = 54;
+    const startX = (SKETCH_CANVAS_WIDTH - (2 * cardW + gapX)) / 2;
+    const startY = 118;
+    const coords = [
+      [startX, startY],
+      [startX + cardW + gapX, startY],
+      [startX + cardW + gapX, startY + cardH + gapY],
+      [startX, startY + cardH + gapY],
+    ];
+
+    uniqueLabels.forEach((lbl, idx) => {
+      const [x, y] = coords[idx];
+      const color = FLOW_PALETTE[idx % FLOW_PALETTE.length];
+      out.push({
+        id: `rs-${stepIdx}-b${idx}`,
+        kind: 'rect',
+        x,
+        y,
+        width: cardW,
+        height: cardH,
+        rx: 12,
+        color,
+        fill: FLOW_TINTS[idx % FLOW_TINTS.length],
+        strokeWidth: 2.4,
+      });
+      out.push({
+        id: `rs-${stepIdx}-l${idx}`,
+        kind: 'label',
+        x: x + cardW / 2,
+        y: y + cardH / 2 + 2,
+        text: lbl,
+        color: '#1E293B',
+        fontSize: 14,
+        align: 'center',
+      });
+    });
+
+    out.push(
+      {
+        id: `rs-${stepIdx}-a0`,
+        kind: 'arrow',
+        x1: coords[0][0] + cardW + 4,
+        y1: coords[0][1] + cardH / 2,
+        x2: coords[1][0] - 4,
+        y2: coords[1][1] + cardH / 2,
+        color: '#475569',
+        strokeWidth: 2.5,
+        flow: true,
+      },
+      {
+        id: `rs-${stepIdx}-a1`,
+        kind: 'arrow',
+        x1: coords[1][0] + cardW / 2,
+        y1: coords[1][1] + cardH + 4,
+        x2: coords[2][0] + cardW / 2,
+        y2: coords[2][1] - 4,
+        color: '#475569',
+        strokeWidth: 2.5,
+        flow: true,
+      },
+      {
+        id: `rs-${stepIdx}-a2`,
+        kind: 'arrow',
+        x1: coords[2][0] - 4,
+        y1: coords[2][1] + cardH / 2,
+        x2: coords[3][0] + cardW + 4,
+        y2: coords[3][1] + cardH / 2,
+        color: '#475569',
+        strokeWidth: 2.5,
+        flow: true,
+      }
+    );
+  }
+
+  if (step.formula && step.formula.trim()) {
+    out.push({
+      id: `rs-${stepIdx}-f`,
+      kind: 'label',
+      x: 300,
+      y: 356,
+      text: step.formula.trim().slice(0, 44),
+      color: '#B45309',
+      fontSize: 15,
+      align: 'center',
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Automatically rescues two common free-LLM visual failures on arbitrary topics:
+ * 1) Dark outer-space starfield backdrops on everyday/vehicle/tech/biology topics.
+ * 2) Severely overlapping raw 2D shape spaghetti — preserving the AI's genuine labels
+ *    inside a clean, non-overlapping connected flow schematic.
+ */
+function rescueMessyVisuals(
+  steps: SketchStep[],
+  topicText: string,
+  isSpaceTopic: boolean,
+  _language: Language
+): SketchStep[] {
+  const domain = detectTopicDomain(topicText);
+  const daylightBg =
+    domain === 'biology'
+      ? '#F0FDF4'
+      : domain === 'earth_weather'
+        ? '#EFF6FF'
+        : domain === 'electricity'
+          ? '#FFF7ED'
+          : '#EEF2F6';
+
+  const cumulative: SketchPrimitive[] = [];
+
+  return steps.map((step, sIdx) => {
+    let nextScene = step.scene3d;
+    if (nextScene) {
+      let backdropColor = nextScene.backdropColor;
+      if (!isSpaceTopic && hexLuminance(backdropColor) < 110) {
+        backdropColor = daylightBg;
+      }
+
+      // Gently separate crowded 3D objects so floating labels never pile up
+      let objects = nextScene.objects;
+      if (objects.length >= 2) {
+        let tooClose = false;
+        for (let i = 0; i < objects.length; i += 1) {
+          for (let j = i + 1; j < objects.length; j += 1) {
+            const p1 = objects[i].position;
+            const p2 = objects[j].position;
+            const dist = Math.hypot(p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]);
+            if (dist < 0.85) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (tooClose) break;
+        }
+        if (tooClose) {
+          const span = Math.min(4.2, Math.max(2.0, (objects.length - 1) * 1.45));
+          objects = objects.map((obj, idx) => ({
+            ...obj,
+            position: [
+              objects.length === 1 ? 0 : -span / 2 + (span * idx) / (objects.length - 1),
+              0.0,
+              0.0,
+            ] as [number, number, number],
+          }));
+        }
+      }
+
+      nextScene = { ...nextScene, backdropColor, objects };
+    }
+
+    if (step.clearPrevious) {
+      cumulative.length = 0;
+    }
+    const candidate = [...cumulative, ...step.strokes];
+    const collisions = countSevereShapeCollisions(candidate);
+
+    if (collisions >= 2) {
+      const labelSources = [
+        ...candidate.filter((p) => p.kind === 'label').map((p) => p.text || ''),
+        ...(nextScene ? nextScene.objects.map((o) => o.label) : []),
+      ];
+      const cleanStrokes = buildCleanFlowSchematic(step, labelSources, sIdx);
+      cumulative.length = 0;
+      cumulative.push(...cleanStrokes);
+      return {
+        ...step,
+        clearPrevious: true,
+        strokes: cleanStrokes,
+        scene3d: nextScene,
+      };
+    }
+
+    cumulative.push(...step.strokes);
+    return {
+      ...step,
+      scene3d: nextScene,
+    };
   });
 }
 

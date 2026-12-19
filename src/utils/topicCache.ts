@@ -1,7 +1,7 @@
 import type { LiveSketchLesson } from '../types/liveSketch';
 import type { Language } from '../types/studio';
 
-export const LOCAL_LESSON_CACHE_KEY = 'restart-ai:lesson-cache-v4';
+export const LOCAL_LESSON_CACHE_KEY = 'restart-ai:lesson-cache-v5';
 const MAX_LOCAL_CACHE_ITEMS = 60;
 
 const STOP_WORDS = new Set([
